@@ -9,17 +9,15 @@
 %global __provides_exclude_from ^%{_libdir}/%{name}/.*\.so.*$
 %global __requires_exclude_from ^%{_libdir}/%{name}/.*\.so.*$
 
-%global install_path %{_prefix}/lib
-
 %define uname Floorp
 %define runtime_dir Floorp-Runtime
-%define runtime_release daily-1189
+%define runtime_release daily-1220
 # Epoch baked into vendor.js (search-telemetry-v2.last_check). Set per release.
 %define vendor_ts 1735689600
 
 Name:		floorp
-Version:	12.21.4
-Release:        1
+Version:	12.21.5
+Release:    1
 Summary:	Firefox-based web browser focused on performance and customizability
 Group:		Networking/WWW
 License:	MPL-2.0
@@ -27,7 +25,7 @@ URL:		https://floorp.app/
 Source0:	https://github.com/Floorp-Projects/Floorp/archive/refs/tags/v%{version}.tar.gz#/%{name}-%{version}.tar.gz
 Source1:	https://github.com/Floorp-Projects/Floorp-Runtime/archive/refs/tags/%{runtime_release}.tar.gz
 Source2:    %{name}-%{version}-deno-cache.tar.xz
-# Regenerating Source2 (offline deno cache), on a NETWORKED machine:
+# Generating Source2 (offline deno cache), on a NETWORKED machine:
 #   extract both source tarballs as siblings under one dir
 #   cd Floorp-Runtime-daily-VER
 #   rsync -aL --mkpath ../Floorp-VERSION/ noraneko/
@@ -38,7 +36,7 @@ Source2:    %{name}-%{version}-deno-cache.tar.xz
 #   tar -cJvf floorp-VERSION-deno-cache.tar.xz deno-cache
 # place new archive alongside spec file and other sources
 Source3:    %{name}.desktop
-#Source3:	https://github.com/Floorp-Projects/Floorp-core.git
+#Source10-12	https://github.com/Floorp-Projects/Floorp-core.git
 # from Floorp-core/apis
 Source10:        api-mozilla-key
 Source11:        api-google-location-service-key
@@ -46,6 +44,7 @@ Source12:        api-google-safe-browsing-key
 
 BuildRequires:	rust-packaging
 BuildRequires:	cbindgen
+BuildRequires:  rustfmt
 BuildRequires:	clang
 BuildRequires:	deno
 BuildRequires:	diffutils
@@ -68,6 +67,12 @@ BuildRequires:  pkgconfig(pixman-1)
 BuildRequires:  pkgconfig(libwebp)
 BuildRequires:  pkgconfig(xt)
 BuildRequires:  pkgconfig(libevent)
+BuildRequires:  pkgconfig(pango)
+BuildRequires:  pkgconfig(libpng)
+BuildRequires:  pkgconfig(dav1d)
+BuildRequires:  pkgconfig(icu-i18n)
+BuildRequires:  pkgconfig(xkbcommon)
+BuildRequires:  pkgconfig(aom)
 BuildRequires:  lld
 BuildRequires:  llvm
 BuildRequires:  mercurial
@@ -82,14 +87,15 @@ BuildRequires:  rsync
 BuildRequires:  unzip
 BuildRequires:  wasi-compiler-rt
 BuildRequires:  wasi-libc
-#BuildRequires:  wasi-libcxx
+BuildRequires:  wasi-libcxx
 BuildRequires:  yasm
 BuildRequires:  zip
+BuildRequires:  zlib
 BuildRequires:	x11-server-xvfb
 
 
 Requires:	ffmpeg
-#Requires:	gtk3
+Requires:	%mklibname gtk3_0
 Requires:	zlib
 
 Recommends:	hunspell-dictionary
@@ -124,10 +130,9 @@ ac_add_options --enable-rust-simd
 ac_add_options --enable-linker=lld
 ac_add_options --disable-elf-hack
 ac_add_options --disable-bootstrap
-# FIXME this disables some sandbox features
-# Build wasi-libcxx and wasi-libcxxabi to enable sandboxing
-ac_add_options --without-wasm-sandboxed-libraries
-#ac_add_options --with-wasi-sysroot=/usr/wasm32-wasip1
+# Build with wasi-libcxx to enable sandboxing
+# ac_add_options --without-wasm-sandboxed-libraries
+ac_add_options --with-wasi-sysroot=/usr/wasm32-wasip1
 
 # Branding
 ac_add_options --with-app-basename=Floorp
@@ -188,10 +193,10 @@ export NM=llvm-nm
 export RANLIB=llvm-ranlib
 
 # System packages
-# ac_add_options --with-system-av1
-# ac_add_options --with-system-icu
-# ac_add_options --with-system-libevent
-# ac_add_options --with-system-png
+ac_add_options --with-system-av1
+ac_add_options --with-system-icu
+ac_add_options --with-system-libevent
+ac_add_options --with-system-png
 ac_add_options --with-system-ffi
 ac_add_options --with-system-gbm
 ac_add_options --with-system-jpeg
@@ -217,6 +222,11 @@ sed -i '/^def _assert_pip_check(/a\
     import os as _os\
     if _os.environ.get("MOZ_SKIP_PIP_CHECK"):\
         return' %{_builddir}/%{runtime_dir}-%{runtime_release}/python/mach/mach/site.py
+
+# libc++ (clang 23 era) removed transitive <ios> includes;
+# hunspell's csutil.hxx relies on one when built for wasm
+cd %{_builddir}/%{runtime_dir}-%{runtime_release}
+sed -i '0,/^#include/s//#include <ios>\n#include/' extensions/spellcheck/hunspell/src/csutil.hxx
 
 %build
 export MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=system
@@ -276,9 +286,9 @@ done
 # Tell deno where the cache is
 export DENO_DIR="%{_builddir}/deno-cache"
 cd %{_builddir}/%{runtime_dir}-%{runtime_release}/noraneko
-deno install --allow-scripts --cached-only
-deno task feles-build misc writeVersion
-NODE_ENV=production deno task feles-build build --phase before-mach
+CI=true deno install --allow-scripts --cached-only
+CI=true deno task feles-build misc writeVersion
+NODE_ENV=production CI=true deno task feles-build build --phase before-mach
 cd %{_builddir}/%{runtime_dir}-%{runtime_release}
 
 # floorp patches 2/3
@@ -297,14 +307,14 @@ printf '%s\n' "${floorp_ver}@${firefoxf_ver}" > browser/config/version_display
 
 # missing on install
 cp noraneko/_dist/buildid2 obj-artifact-build-output/dist/bin/browser
+
+cd %{_builddir}/%{runtime_dir}-%{runtime_release}/noraneko
+CI=true deno task feles-build build --phase after-mach
+cd %{_builddir}/%{runtime_dir}-%{runtime_release}
 rsync -aL obj-artifact-build-output/ obj-artifact-build-output_new/
 rm -rf obj-artifact-build-output_old
 mv obj-artifact-build-output obj-artifact-build-output_old
 mv obj-artifact-build-output_new obj-artifact-build-output
-
-cd %{_builddir}/%{runtime_dir}-%{runtime_release}/noraneko
-deno task feles-build build --phase after-mach
-cd %{_builddir}/%{runtime_dir}-%{runtime_release}
 
 # floorp patches 3/3
 for i in noraneko/tools/patches/*.patch; do
@@ -317,8 +327,8 @@ bash noraneko/static/gecko/pref/override.sh obj-artifact-build-output/dist/bin/b
 cd %{_builddir}/%{runtime_dir}-%{runtime_release}
 DESTDIR=%{buildroot} ./mach install
 
-install -d -m 0755 %{buildroot}%{install_path}/%{name}/browser/defaults/preferences
-cat > %{buildroot}%{install_path}/%{name}/browser/defaults/preferences/vendor.js << END
+install -d -m 0755 %{buildroot}%{_prefix}/lib/%{name}/browser/defaults/preferences
+cat > %{buildroot}%{_prefix}/lib/%{name}/browser/defaults/preferences/vendor.js << END
 // Use LANG environment variable to choose locale
 pref("intl.locale.requested", "");
 
@@ -344,8 +354,8 @@ pref("browser.aboutConfig.showWarning", false);
 pref("services.settings.main.search-telemetry-v2.last_check", %{vendor_ts});
 END
 
-install -d -m 0755 %{buildroot}%{install_path}/%{name}/distribution
-cat > %{buildroot}%{install_path}/%{name}/distribution/distribution.ini << END
+install -d -m 0755 %{buildroot}%{_prefix}/lib/%{name}/distribution
+cat > %{buildroot}%{_prefix}/lib/%{name}/distribution/distribution.ini << END
 [Global]
 id=openmandriva
 version=rolling
@@ -367,7 +377,7 @@ Version=2
 END
 
 # Replace duplicate binary
-ln -sf %{name} %{buildroot}%{install_path}/%{name}/%{name}-bin
+ln -sf %{name} %{buildroot}%{_prefix}/lib/%{name}/%{name}-bin
 
 mkdir %{buildroot}%{_datadir}/applications
 install -m 0644 %{S:3} %{buildroot}%{_datadir}/applications/%{name}.desktop
@@ -379,14 +389,14 @@ install -m 0644 browser/branding/floorp-official/default256.png \
 
 for i in 16 32 48 64 128; do
     install -d -m 0755 %{buildroot}%{_iconsdir}/hicolor/${i}x${i}/apps
-    ln -sf %{install_path}/%{name}/browser/chrome/icons/default/default${i}.png \
+    ln -sf %{_prefix}/lib/%{name}/browser/chrome/icons/default/default${i}.png \
         %{buildroot}%{_iconsdir}/hicolor/${i}x${i}/apps/%{name}.png
 done
 
 %files
-#%license %{install_path}/%{name}/LICENSE
+%license LICENSE
 %{_bindir}/%{name}
-%{install_path}/%{name}
+%{_prefix}/lib/%{name}
 %{_datadir}/applications/%{name}.desktop
 %{_datadir}/gnome-shell/search-providers/%{name}.search-provider.ini
 %{_iconsdir}/hicolor/256x256/apps/%{name}.png
