@@ -202,7 +202,7 @@ ac_add_options --with-system-gbm
 ac_add_options --with-system-jpeg
 ac_add_options --with-system-libdrm
 ac_add_options --with-system-libvpx
-ac_add_options --with-system-nspr
+#ac_add_options --with-system-nspr
 #ac_add_options --with-system-nss
 ac_add_options --with-system-pipewire
 ac_add_options --with-system-pixman
