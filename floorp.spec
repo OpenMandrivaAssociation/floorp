@@ -52,6 +52,7 @@ BuildRequires:	diffutils
 BuildRequires:	git
 BuildRequires:  make
 BuildRequires:	imake
+BuildRequires:  dbus
 BuildRequires:  pkgconfig(jack)
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  pkgconfig(webrtc-audio-processing-1)
@@ -287,10 +288,19 @@ END
 cat > .mozconfig %{_builddir}/%{uname}-%{version}/mozconfig
 %endif
 
-# floorp patches 1/3
+# floorp patches 1/3 (moz.configure.patch handled separately below —
+# git apply trips on this snapshot's context; sed replicates its effect)
 for i in .github/patches/upstream/*.patch; do
+    case "$i" in *moz.configure.patch) continue ;; esac
     git apply --ignore-space-change --ignore-whitespace "$i" || true
 done
+
+# Effect of .github/patches/upstream/moz.configure.patch: Floorp supplies its
+# own MOZ_APP_VENDOR implies, so the stock "Mozilla" one must be disabled.
+sed -i 's|^imply_option("MOZ_APP_VENDOR", "Mozilla")|# imply_option("MOZ_APP_VENDOR", "Mozilla")|' \
+    browser/moz.configure
+grep -q '^# imply_option("MOZ_APP_VENDOR", "Mozilla")' browser/moz.configure \
+    || { echo "ERROR: could not neutralize MOZ_APP_VENDOR imply_option in browser/moz.configure"; exit 1; }
 
 # Tell deno where the cache is
 export DENO_DIR="%{_builddir}/deno-cache"
@@ -311,6 +321,18 @@ floorp_ver=$(cat noraneko/static/gecko/config/version.txt)
 firefoxf_ver=$(sed -E -e 's&^.*@&&' browser/config/version.txt)
 printf '%s\n' "${floorp_ver}@${firefoxf_ver}" > browser/config/version
 printf '%s\n' "${floorp_ver}@${firefoxf_ver}" > browser/config/version_display
+
+# mozbuild now restricts MOZ_APP_VENDOR/UA_NAME/PROFILE to the 'implied'
+# origin; branding configure.sh counts as confvars and is rejected.
+# Remove those assignments and inject Floorp's own implies instead.
+sed -i -e '/^MOZ_APP_VENDOR=/d' \
+       -e '/^MOZ_APP_UA_NAME=/d' \
+       -e '/^MOZ_APP_PROFILE=/d' \
+    browser/branding/*/configure.sh
+
+cat >> browser/moz.configure <<'EOF'
+imply_option("MOZ_APP_VENDOR", "Ablaze")
+EOF
 
 ./mach build --priority normal
 
