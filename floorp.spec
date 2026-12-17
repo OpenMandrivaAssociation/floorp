@@ -73,6 +73,12 @@ BuildRequires:  pkgconfig(dav1d)
 BuildRequires:  pkgconfig(icu-i18n)
 BuildRequires:  pkgconfig(xkbcommon)
 BuildRequires:  pkgconfig(aom)
+BuildRequires:  pkgconfig(xfixes)
+BuildRequires:  pkgconfig(xrandr)
+BuildRequires:  pkgconfig(xcomposite)
+BuildRequires:  pkgconfig(xcursor)
+BuildRequires:  pkgconfig(xdamage)
+BuildRequires:  pkgconfig(xi)
 BuildRequires:  lld
 BuildRequires:  llvm
 BuildRequires:  mercurial
