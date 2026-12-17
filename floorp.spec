@@ -49,6 +49,7 @@ BuildRequires:	clang
 BuildRequires:	deno
 BuildRequires:	diffutils
 BuildRequires:	git
+BuildRequires:  make
 BuildRequires:	imake
 BuildRequires:  pkgconfig(jack)
 BuildRequires:  pkgconfig(alsa)
