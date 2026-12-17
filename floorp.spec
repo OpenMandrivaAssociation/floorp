@@ -11,12 +11,13 @@
 
 %define uname Floorp
 %define runtime_dir Floorp-Runtime
-%define runtime_release daily-1220
+# runtime_release version is listed in floorp-runtime.lock.json
+%define runtime_release daily-1240
 # Epoch baked into vendor.js (search-telemetry-v2.last_check). Set per release.
 %define vendor_ts 1735689600
 
 Name:		floorp
-Version:	12.21.5
+Version:	12.21.6
 Release:    1
 Summary:	Firefox-based web browser focused on performance and customizability
 Group:		Networking/WWW
