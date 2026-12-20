@@ -5,6 +5,7 @@
 %else
 %bcond_without pgo
 %endif
+%bcond_with lto
 
 %global __provides_exclude_from ^%{_libdir}/%{name}/.*\.so.*$
 %global __requires_exclude_from ^%{_libdir}/%{name}/.*\.so.*$
@@ -238,6 +239,7 @@ sed -i '/^def _assert_pip_check(/a\
 cd %{_builddir}/%{runtime_dir}-%{runtime_release}
 sed -i '0,/^#include/s//#include <ios>\n#include/' extensions/spellcheck/hunspell/src/csutil.hxx
 
+
 %build
 export MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=system
 export MOZ_SKIP_PIP_CHECK=1
@@ -319,20 +321,18 @@ done
 
 floorp_ver=$(cat noraneko/static/gecko/config/version.txt)
 firefoxf_ver=$(sed -E -e 's&^.*@&&' browser/config/version.txt)
-printf '%s\n' "${floorp_ver}@${firefoxf_ver}" > browser/config/version
-printf '%s\n' "${floorp_ver}@${firefoxf_ver}" > browser/config/version_display
+echo "${floorp_ver}@${firefoxf_ver}" | tee "browser/config/"{version,version_display}.txt
 
-# mozbuild now restricts MOZ_APP_VENDOR/UA_NAME/PROFILE to the 'implied'
-# origin; branding configure.sh counts as confvars and is rejected.
-# Remove those assignments and inject Floorp's own implies instead.
+# mozbuild restricts MOZ_APP_VENDOR/UA_NAME/PROFILE to the 'implied' origin;
+# drop the branding configure.sh assignments and append Floorp's own implies.
 sed -i -e '/^MOZ_APP_VENDOR=/d' \
        -e '/^MOZ_APP_UA_NAME=/d' \
        -e '/^MOZ_APP_PROFILE=/d' \
     browser/branding/*/configure.sh
 
-cat >> browser/moz.configure <<'EOF'
-imply_option("MOZ_APP_VENDOR", "Ablaze")
-EOF
+grep -q 'imply_option' .github/assets/config/moz.configure \
+    || { echo "ERROR: Floorp assets moz.configure missing or empty"; exit 1; }
+tail -n +1 .github/assets/config/moz.configure >> browser/moz.configure
 
 ./mach build --priority normal
 
@@ -347,18 +347,79 @@ rm -rf obj-artifact-build-output_old
 mv obj-artifact-build-output obj-artifact-build-output_old
 mv obj-artifact-build-output_new obj-artifact-build-output
 
-# floorp patches 3/3
-for i in noraneko/tools/patches/*.patch; do
-    git apply --reject "$i" --directory obj-artifact-build-output/dist/bin --unsafe-paths --check --apply || true
+# --- Deliver noraneko UI into dist/bin ---
+# feles-build's after-mach no longer mounts the built UI (Injector.run /
+# createManifest were moved into upstream's package.yml workflow); replicate
+# Injector.run("production") here, dereferencing _dist/noraneko's symlinks.
+DIST=obj-artifact-build-output/dist/bin
+rsync -aL noraneko/_dist/noraneko/ $DIST/noraneko-devdir/
+cat > $DIST/noraneko-devdir/noraneko.manifest << END
+content noraneko content/ contentaccessible=yes
+content noraneko-startup startup/ contentaccessible=yes
+content noraneko-skin skin/ contentaccessible=yes
+resource noraneko resource/ contentaccessible=yes
+content noraneko-pages-aboutdialog pages-aboutDialog/ contentaccessible=yes
+override chrome://browser/content/aboutDialog.xhtml chrome://noraneko-pages-aboutdialog/content/aboutDialog.html
+override chrome://branding/locale/brand.properties resource:///chrome/en-US/locale/branding/brand.properties
+content noraneko-newtab pages-newtab/ contentaccessible=yes
+content noraneko-welcome pages-welcome/ contentaccessible=yes
+content noraneko-notes pages-notes/ contentaccessible=yes
+content noraneko-modal-child pages-modal-child/ contentaccessible=yes
+content noraneko-settings pages-settings/ contentaccessible=yes
+content noraneko-profile-manager pages-profile-manager/ contentaccessible=yes
+END
+grep -q 'manifest noraneko-devdir/noraneko.manifest' $DIST/chrome.manifest || \
+    echo 'manifest noraneko-devdir/noraneko.manifest' >> $DIST/chrome.manifest
+
+# floorp patches 3/3 — these patch the built dist tree (paths like moz-src/...),
+# not the Gecko source tree. $DIST was set in the UI-delivery step above.
+DIST_ABS="$(cd "$DIST" && pwd)"
+export GIT_CEILING_DIRECTORIES="$(dirname "$DIST_ABS")"
+
+PATCHDIR="$(pwd)/noraneko/tools/patches"
+echo "--- noraneko patch target check:"
+ls -l "$DIST/moz-src/browser/components/BrowserGlue.sys.mjs"
+for p in "$PATCHDIR"/*.patch; do
+    echo "--- applying ${p##*/}"
+    missing=""
+    for f in $(cd "$DIST" && git apply -p1 --numstat "$p" 2>/dev/null | awk '{print $3}'); do
+        [ -e "$DIST/$f" ] || missing="$missing $f"
+    done
+    if [ -n "$missing" ]; then
+        echo "    skipped, target not in this build:$missing"
+        continue
+    fi
+    if (cd "$DIST" && git apply -p1 --whitespace=nowarn "$p"); then
+        continue
+    fi
+    if (cd "$DIST" && git apply -p1 --reverse --check "$p") >/dev/null 2>&1; then
+        echo "    already applied, skipping"
+        continue
+    fi
+    echo "ERROR: noraneko patch failed to apply: ${p##*/}" >&2
+    exit 1
 done
+
+BG="$DIST/moz-src/browser/components/BrowserGlue.sys.mjs"
+grep -n 'NORA INJECT START' "$BG" \
+    || { echo "ERROR: Floorp startup import missing from BrowserGlue" >&2; exit 1; }
 
 bash noraneko/static/gecko/pref/override.sh obj-artifact-build-output/dist/bin/browser/defaults/preferences/firefox.js
 
 %install
 cd %{_builddir}/%{runtime_dir}-%{runtime_release}
-DESTDIR=%{buildroot} ./mach install
+# mach install repacks through package-manifest.in and drops files the
+# injector/pipeline added; upstream packages dist/bin directly, so do the same.
+install -d -m 0755 %{buildroot}%{_prefix}/lib/%{name}
+rsync -a --exclude '.mkdir.done' --exclude 'dependentlibs.list.gtest' \
+         --exclude 'libxul.so-gdb.py' --exclude '.lldbinit' \
+         obj-artifact-build-output/dist/bin/ \
+         %{buildroot}%{_prefix}/lib/%{name}/
+install -d -m 0755 %{buildroot}%{_bindir}
+ln -s %{_prefix}/lib/%{name}/%{name} %{buildroot}%{_bindir}/%{name}
 
 install -d -m 0755 %{buildroot}%{_prefix}/lib/%{name}/browser/defaults/preferences
+chmod 0644 %{buildroot}%{_prefix}/lib/%{name}/browser/defaults/preferences/firefox.js
 cat > %{buildroot}%{_prefix}/lib/%{name}/browser/defaults/preferences/vendor.js << END
 // Use LANG environment variable to choose locale
 pref("intl.locale.requested", "");
@@ -412,7 +473,6 @@ ln -sf %{name} %{buildroot}%{_prefix}/lib/%{name}/%{name}-bin
 
 mkdir %{buildroot}%{_datadir}/applications
 install -m 0644 %{S:3} %{buildroot}%{_datadir}/applications/%{name}.desktop
-#chmod 0644 %{buildroot}%{_datadir}/applications/%{name}.desktop
 
 install -d -m 0755 %{buildroot}%{_iconsdir}/hicolor/256x256/apps
 install -m 0644 browser/branding/floorp-official/default256.png \
