@@ -169,7 +169,6 @@ ac_add_options --with-google-safebrowsing-api-keyfile="%{_builddir}/api-google-s
 
 # Features
 ac_add_options --enable-alsa
-ac_add_options --enable-eme=widevine
 ac_add_options --enable-jack
 ac_add_options --enable-jxl
 ac_add_options --enable-proxy-bypass-protection
@@ -225,7 +224,12 @@ ac_add_options --with-system-pixman
 ac_add_options --with-system-webp
 ac_add_options --with-system-zlib
 END
-
+# Set architecture specific options
+%ifarch x86_64 znver1
+    cat >> mozconfig << END
+ac_add_options --enable-eme=widevine
+END
+%endif
 %if %{with lto}
     cat >> mozconfig << END
 ac_add_options --enable-lto=cross,full
