@@ -1,9 +1,9 @@
 %undefine _debugsource_packages
 
-%ifarch znver1
-%bcond_with pgo
-%else
+%ifarch x86_64 znver1
 %bcond_without pgo
+%else
+%bcond_with pgo
 %endif
 %bcond_with lto
 
@@ -19,7 +19,7 @@
 
 Name:		floorp
 Version:	12.21.6
-Release:    1
+Release:	1
 Summary:	Firefox-based web browser focused on performance and customizability
 Group:		Networking/WWW
 License:	MPL-2.0
@@ -53,7 +53,6 @@ BuildRequires:	diffutils
 BuildRequires:	git
 BuildRequires:  make
 BuildRequires:	imake
-BuildRequires:  dbus
 BuildRequires:  pkgconfig(jack)
 BuildRequires:  pkgconfig(alsa)
 BuildRequires:  pkgconfig(webrtc-audio-processing-1)
@@ -64,8 +63,6 @@ BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(libjpeg)
 BuildRequires:  pkgconfig(libdrm)
 BuildRequires:  pkgconfig(vpx)
-#BuildRequires:  pkgconfig(nspr)
-#BuildRequires:  pkgconfig(nss)
 BuildRequires:  pkgconfig(libpipewire-0.3)
 BuildRequires:  pkgconfig(libpulse)
 BuildRequires:  pkgconfig(pixman-1)
@@ -102,7 +99,11 @@ BuildRequires:  wasi-libcxx
 BuildRequires:  yasm
 BuildRequires:  zip
 BuildRequires:  zlib
+%if %{with pgo}
+BuildRequires:  dbus
+BuildRequires:  dbus-daemon
 BuildRequires:	x11-server-xvfb
+%endif
 
 
 Requires:	ffmpeg
@@ -142,7 +143,6 @@ ac_add_options --enable-linker=lld
 ac_add_options --disable-elf-hack
 ac_add_options --disable-bootstrap
 # Build with wasi-libcxx to enable sandboxing
-# ac_add_options --without-wasm-sandboxed-libraries
 ac_add_options --with-wasi-sysroot=/usr/wasm32-wasip1
 
 # Branding
@@ -213,8 +213,6 @@ ac_add_options --with-system-gbm
 ac_add_options --with-system-jpeg
 ac_add_options --with-system-libdrm
 ac_add_options --with-system-libvpx
-#ac_add_options --with-system-nspr
-#ac_add_options --with-system-nss
 ac_add_options --with-system-pipewire
 ac_add_options --with-system-pixman
 ac_add_options --with-system-webp
@@ -270,21 +268,33 @@ END
 
 # PKGBUILD: _build_pgo_xvfb ? xvfb-run : wlheadless-run -> always xvfb-run
 env LLVM_PROFDATA=llvm-profdata \
-    JARLOG_FILE=%{_builddir}/%{name}-%{version}/%{runtime_dir}/jarlog \
+    JARLOG_FILE=%{_builddir}/%{runtime_dir}-%{runtime_release}/jarlog \
     LIBGL_ALWAYS_SOFTWARE=true \
     dbus-run-session \
     xvfb-run -s "-screen 0 1920x1080x24 -nolisten local" \
     -- ./mach python build/pgo/profileserver.py
 
+# preserve the profile; the objdir is about to be clobbered
+mkdir -p %{_builddir}/pgo
+PGO_PROFILE=$(find obj-artifact-build-output . -maxdepth 3 \
+                  -name merged.profdata -print -quit)
+test -n "$PGO_PROFILE" -a -f "$PGO_PROFILE" \
+    || { echo "ERROR: profileserver.py did not produce merged.profdata" >&2; exit 1; }
+mv "$PGO_PROFILE" %{_builddir}/pgo/merged.profdata
+test -s %{_builddir}/pgo/merged.profdata \
+    || { echo "ERROR: merged.profdata is empty" >&2; exit 1; }
+test -s %{_builddir}/%{runtime_dir}-%{runtime_release}/jarlog \
+    || { echo "ERROR: jarlog missing or empty" >&2; exit 1; }
+
 echo "Removing instrumented browser..."
-./mach clobber objdir
+rm -rf obj-artifact-build-output
 
 # Prepare to rebuild (PKGBUILD only appended these when merged.profdata/jarlog existed;
 # after the profile run above they always do)
 cat > .mozconfig %{_builddir}/%{uname}-%{version}/mozconfig - << END
 ac_add_options --enable-profile-use=cross
-ac_add_options --with-pgo-profile-path=%{_builddir}/%{name}-%{version}/%{runtime_dir}/merged.profdata
-ac_add_options --with-pgo-jarlog=%{_builddir}/%{name}-%{version}/%{runtime_dir}/jarlog
+ac_add_options --with-pgo-profile-path=%{_builddir}/pgo/merged.profdata
+ac_add_options --with-pgo-jarlog=%{_builddir}/%{runtime_dir}-%{runtime_release}/jarlog
 END
 %else
 cat > .mozconfig %{_builddir}/%{uname}-%{version}/mozconfig
