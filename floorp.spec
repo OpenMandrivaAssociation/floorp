@@ -34,6 +34,8 @@ Source2:    %{name}-%{version}-deno-cache.tar.xz
 #   cd noraneko
 #   export DENO_DIR="$PWD/../deno-cache"    (relative to runtime dir)
 #   deno install --allow-scripts
+# target platform for the ABF aarch64 builder — same DENO_DIR, adds arm64 tarballs
+#   deno install --allow-scripts --os=linux --arch=arm64
 #   cd ..
 #   tar -cJvf floorp-VERSION-deno-cache.tar.xz deno-cache
 # place new archive alongside spec file and other sources
@@ -63,6 +65,8 @@ BuildRequires:  pkgconfig(gtk+-3.0)
 BuildRequires:  pkgconfig(libjpeg)
 BuildRequires:  pkgconfig(libdrm)
 BuildRequires:  pkgconfig(vpx)
+#BuildRequires:  pkgconfig(nspr)
+#BuildRequires:  pkgconfig(nss)
 BuildRequires:  pkgconfig(libpipewire-0.3)
 BuildRequires:  pkgconfig(libpulse)
 BuildRequires:  pkgconfig(pixman-1)
@@ -143,6 +147,7 @@ ac_add_options --enable-linker=lld
 ac_add_options --disable-elf-hack
 ac_add_options --disable-bootstrap
 # Build with wasi-libcxx to enable sandboxing
+# ac_add_options --without-wasm-sandboxed-libraries
 ac_add_options --with-wasi-sysroot=/usr/wasm32-wasip1
 
 # Branding
@@ -213,6 +218,8 @@ ac_add_options --with-system-gbm
 ac_add_options --with-system-jpeg
 ac_add_options --with-system-libdrm
 ac_add_options --with-system-libvpx
+#ac_add_options --with-system-nspr
+#ac_add_options --with-system-nss
 ac_add_options --with-system-pipewire
 ac_add_options --with-system-pixman
 ac_add_options --with-system-webp
